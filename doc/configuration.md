@@ -36,6 +36,26 @@ Studio 默认读取 `~/.config/llm-ctl/web/config.json`，经典版读取 `~/.co
 | `entrypoint` | 此字段追加在镜像名后。SGLang 留空时补入 `sglang serve`，自带启动入口的 vLLM 镜像通常留空。 |
 | `cache_dir`、`config_path` | 前者用于模型缓存，后者用于网关 YAML。Studio 会将网关挂载路径指向 Web 副本。 |
 
+## Qwen4 单卡解码配置
+
+实测环境为 SGLang 1.0.1、Qwen4-35B-A3B-NVFP4，GPU 0 为 96 GB RTX PRO 6000，GPU 1 为 16 GB RTX 5060 Ti。该版本用容器内可见显卡的最小显存估算默认参数。两张卡都可见时，即使 `tp=1`，引擎也按 16 GB 选择了解码图上限 8。
+
+下面是 GPU 0 专供 Qwen4 时的配置片段。保留原服务的端口、镜像、模型路径和其他必要参数。若另一引擎也要使用 GPU 0，请按下方双引擎示例重新分配显存，避免直接叠加 0.9 和 0.31。
+
+```json
+{
+  "gpus": "0",
+  "tp": "1",
+  "mem_fraction": "0.9",
+  "kv_cache_dtype": "fp8_e4m3",
+  "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096 --context-length 464320 --cuda-graph-max-bs-decode 32"
+}
+```
+
+只在信任模型仓库时启用 `--trust-remote-code`。已有服务可直接把「GPU 编号」设为 `0`，在附加参数中加入或更新 `--cuda-graph-max-bs-decode 32`。显存比例和上下文长度沿用自己的预算。保存后先暂停新请求，等在途请求结束，再选择**重建**。仅重启会沿用旧参数。
+
+本次启动自动捕获了 `1、2、4、8、12、16、24、32` 八个档位。默认允许填充时，14 个请求一起解码可使用 16 档。超过 32 的普通解码批次会回退到常规执行，服务仍可接受更多请求。提高捕获上限会增加预热和显存开销，建议根据常见解码批量选择，并[检查实际命中情况](operations.md#检查解码是否使用-cuda-graph)。
+
 ## 双引擎示例
 
 下面是完整配置示例，**不等同于首次启动的默认卡片**。默认的第二张卡片可能尚未填写模型路径。示例模型都在 GPU 0 上运行，请先用容量规划器核对预算。示例启用了 `--trust-remote-code`，仅用于已经审阅并信任的仓库。

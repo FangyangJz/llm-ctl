@@ -24,6 +24,21 @@ Hugging Face 下载固定在预览时的提交，ModelScope 使用 master。仓�
 
 ## 推理性能
 
+### 检查解码是否使用 CUDA Graph
+
+如果小批量生成很快，并发增加后总吞吐量反而下降，先确认容器可见的显卡、启动时捕获的档位和实际解码日志。以下命令使用示例容器名。
+
+```bash
+docker exec sglang-qwen4 nvidia-smi --query-gpu=index,name,memory.total --format=csv
+docker logs sglang-qwen4 2>&1 | grep 'Capture target decode CUDA graph end' | tail -1
+docker logs --since 5m sglang-qwen4 2>&1 | grep 'Decode batch' | tail -10
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' sglang-qwen4
+```
+
+- 在生成请求期间比较 `#running-req` 与捕获列表 `bs`。若超过最大档后反复出现 `cuda graph: False`，检查[显卡范围和解码图上限](configuration.md#qwen4-单卡解码配置)。预填充日志中的 `True` 只能说明预填充使用了图。
+- 重建后确认目标批量出现 `cuda graph: True`，并复核容器自启策略。没有解码日志时，先确认最近五分钟内有持续生成的请求。
+- 对比性能时固定请求数、输入长度、输出长度和后台负载，同时看引擎总吞吐、首字延迟与排队。实测中批量约 26 时，解码日志的总吞吐中位数从约 428 升至 1,954 tok/s，但同期缓存占用也从约 243 万降至 127 万 tokens。这个差值包含负载变化，不能当作 CUDA Graph 单独带来的加速倍数。
+
 ### 选择统计入口
 
 | 流量来源 | 控制台逐条明细 | 引擎累计 |
