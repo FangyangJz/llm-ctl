@@ -146,23 +146,38 @@ def print_plan(title, desc, plan, gpu_name):
               f"  (卡 {gpu_name}, 预留余量 {plan['headroom_gib']:.0f}GiB)")
 
 
-def frontier(models, concs, profiles, gpu_gib, headroom):
-    """两模型上下文权衡曲线: 固定一个的上下文, 求另一个的最大可行值"""
+FRONTIER_STEPS = (65536, 131072, 262144, 524288, 1048576)
+
+
+def frontier_rows(models, concs, profiles, gpu_gib, headroom, steps=FRONTIER_STEPS):
+    """权衡曲线数据版(供 GUI 复用): [(给b的ctx, 剩余给a的ctx, 备注), ...]"""
     if len(models) != 2:
-        return
+        return []
     a, b = models
     pa, pb = profiles[a], profiles[b]
-    print(f"\n{'─' * 74}")
-    print(f"权衡前沿 (余量 {headroom:.0f}GiB, 卡 {gpu_gib:.1f}GiB): {a} 与 {b} 的上下文兑换率")
-    print(f"{'─' * 74}")
-    print(f"  {'给'+b+'的上下文':>14} | {'剩余给'+a+'的最大上下文':>22} | 说明")
-    for ctx_b in (65536, 131072, 262144, 524288, 1048576):
+    out = []
+    for ctx_b in steps:
         need_b = model_need(pb, ctx_b, concs.get(b, 8))[3]
         room_a = gpu_gib - headroom - need_b
         ctx_a = min(pa["native_context"], max_context(pa, room_a, concs.get(a, 8)))
         note = "✅" if ctx_a >= MIN_USEFUL_CTX else "⛔ 放不下"
         if ctx_a >= pa["native_context"]:
             note += f" ({a} 原生可达)"
+        out.append((ctx_b, ctx_a, note))
+    return out
+
+
+def frontier(models, concs, profiles, gpu_gib, headroom):
+    """两模型上下文权衡曲线: 固定一个的上下文, 求另一个的最大可行值"""
+    rows = frontier_rows(models, concs, profiles, gpu_gib, headroom)
+    if not rows:
+        return
+    a, b = models
+    print(f"\n{'─' * 74}")
+    print(f"权衡前沿 (余量 {headroom:.0f}GiB, 卡 {gpu_gib:.1f}GiB): {a} 与 {b} 的上下文兑换率")
+    print(f"{'─' * 74}")
+    print(f"  {'给'+b+'的上下文':>14} | {'剩余给'+a+'的最大上下文':>22} | 说明")
+    for ctx_b, ctx_a, note in rows:
         print(f"  {ctx_b:>14,} | {ctx_a:>22,} | {note}")
 
 

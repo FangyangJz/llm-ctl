@@ -18,6 +18,8 @@ import tkinter as tk
 import urllib.request
 from tkinter import messagebox, ttk
 
+import planner  # 智能容量规划器(同目录模块; PyInstaller 会自动打包)
+
 CONFIG_DIR = os.path.expanduser("~/.config/llm-ctl")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 LOG_PATH = os.path.join(CONFIG_DIR, "app.log")
@@ -242,6 +244,207 @@ def gen_gateway_yaml(cfg):
 
 
 # ---------------------------------------------------------------- 主界面
+# ---------- 智能容量规划 ----------
+MANAGED_CTX_FLAGS = ("--context-length", "--max-model-len", "--max-running-requests",
+                     "--max-num-seqs", "--max-mamba-cache-size")
+
+
+def merge_extra_args(old, flags_str):
+    """把规划器输出的参数合并进 extra_args: 受管参数替换旧值, 其余保留"""
+    toks = shlex.split(old or "")
+    kept, i = [], 0
+    while i < len(toks):
+        t = toks[i]
+        if t in MANAGED_CTX_FLAGS:
+            i += 1
+            if i < len(toks) and not toks[i].startswith("--"):
+                i += 1  # 跳过该参数的值
+            continue
+        kept.append(t)
+        i += 1
+    return shlex.join(kept + shlex.split(flags_str))
+
+
+def find_profile_key(svc, profiles):
+    """服务卡片 → 规划器档案键: id 精确 > served_model_name 匹配 > model_id 尾段匹配"""
+    if svc.get("id") in profiles:
+        return svc["id"]
+    sn = svc.get("served_model_name") or ""
+    mp = (svc.get("model_path") or "").rstrip("/")
+    for k, p in profiles.items():
+        if sn and p.get("served_model_name") == sn:
+            return k
+        mid = (p.get("model_id") or "").rstrip("/")
+        if mid and mp and mid.split("/")[-1] == mp.split("/")[-1]:
+            return k
+    return None
+
+
+class PlannerWindow(tk.Toplevel):
+    """智能容量规划: 拖余量滑块实时算显存, 方案一键写回服务卡片"""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.title("智能容量规划器")
+        self.geometry("880x700")
+        self.transient(master)
+        self.profiles = planner.load_profiles()
+        self.plan = None
+
+        top = ttk.Frame(self, padding=8)
+        top.pack(fill="x")
+        ttk.Label(top, text="GPU:").pack(side="left")
+        self.gpu_var = tk.StringVar(value=list(planner.GPUS)[0])
+        cb = ttk.Combobox(top, textvariable=self.gpu_var, values=list(planner.GPUS),
+                          state="readonly", width=11)
+        cb.pack(side="left", padx=(4, 14))
+        cb.bind("<<ComboboxSelected>>", lambda e: self._recalc())
+
+        ttk.Label(top, text="显存余量:").pack(side="left")
+        self.head_var = tk.DoubleVar(value=6.0)
+        self.head_lbl = ttk.Label(top, text="6.0 GiB", width=8)
+        self.head_lbl.pack(side="left", padx=2)
+        ttk.Scale(top, from_=0, to=20, orient="horizontal", length=280,
+                  variable=self.head_var, command=self._on_scale).pack(side="left", padx=4)
+        self.budget_lbl = ttk.Label(top, text="", foreground="#070")
+        self.budget_lbl.pack(side="left", padx=10)
+
+        mid = ttk.LabelFrame(self, padding=6,
+                             text="参与规划的模型 — 勾选=保原生上下文; 不勾=按剩余预算自动挤压")
+        mid.pack(fill="x", padx=8, pady=2)
+        self.rows = []
+        for svc in app.cfg.get("services", []):
+            if svc.get("kind") not in ("sglang", "vllm"):
+                continue
+            key = find_profile_key(svc, self.profiles)
+            prof = self.profiles.get(key) if key else None
+            fr = ttk.Frame(mid)
+            fr.pack(fill="x", pady=2)
+            var = tk.BooleanVar(value=bool(prof))
+            ttk.Checkbutton(fr, variable=var, command=self._recalc).pack(side="left")
+            if prof:
+                label = "%s · %s" % (key, svc.get("name", ""))
+            else:
+                label = "%s — ⚠ 无档案, 无法规划" % svc.get("name", svc.get("id", "?"))
+            ttk.Label(fr, text=label, width=46, anchor="w").pack(side="left")
+            conc = tk.IntVar(value=self._default_conc(svc))
+            sp = ttk.Spinbox(fr, from_=1, to=64, textvariable=conc, width=4, command=self._recalc)
+            sp.pack(side="left", padx=4)
+            sp.bind("<Return>", lambda e: self._recalc())
+            ttk.Label(fr, text="并发").pack(side="left")
+            badge = ttk.Label(fr, text="", width=18, anchor="e")
+            badge.pack(side="right", padx=8)
+            if prof:
+                badge.config(text="✓ 实测" if prof.get("verified") else "⚠ 估算·待校正",
+                             foreground="#070" if prof.get("verified") else "#a60")
+            self.rows.append({"svc": svc, "key": key, "prof": prof,
+                              "checked": var, "conc": conc})
+
+        self.preview = tk.Text(self, height=13, wrap="word", bg="#1e1e1e", fg="#ddd",
+                               font=("Monospace", 9), state="disabled")
+        self.preview.pack(fill="both", expand=True, padx=8, pady=4)
+        self.fr_txt = tk.Text(self, height=7, wrap="none", bg="#1e1e1e", fg="#9cf",
+                              font=("Monospace", 9), state="disabled")
+        self.fr_txt.pack(fill="x", padx=8)
+
+        bottom = ttk.Frame(self, padding=8)
+        bottom.pack(fill="x")
+        self.apply_btn = ttk.Button(bottom, text="应用到配置(写入卡片)", command=self._apply)
+        self.apply_btn.pack(side="left")
+        ttk.Button(bottom, text="关闭", command=self.destroy).pack(side="left", padx=6)
+        self.result_lbl = ttk.Label(bottom, text="", foreground="#a60")
+        self.result_lbl.pack(side="left", padx=12)
+        self._recalc()
+
+    def _default_conc(self, svc):
+        toks = shlex.split(svc.get("extra_args", "") or "")
+        for flag in ("--max-running-requests", "--max-num-seqs"):
+            if flag in toks:
+                i = toks.index(flag)
+                if i + 1 < len(toks) and toks[i + 1].isdigit():
+                    return int(toks[i + 1])
+        return 13 if svc.get("kind") == "sglang" else 16
+
+    def _on_scale(self, _v):
+        self.head_lbl.config(text="%.1f GiB" % float(self.head_var.get()))
+        self._recalc()
+
+    def _set_text(self, widget, lines):
+        widget.config(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("1.0", "\n".join(lines))
+        widget.config(state="disabled")
+
+    def _recalc(self):
+        gpu_name, gpu_gib = planner.GPUS[self.gpu_var.get()]
+        head = float(self.head_var.get())
+        self.budget_lbl.config(text="可用预算 %.1f GiB" % (gpu_gib - head))
+        mapped = [r for r in self.rows if r["prof"]]
+        order = [r["key"] for r in mapped]
+        concs = {r["key"]: max(1, int(r["conc"].get())) for r in mapped}
+        protect = {r["key"] for r in mapped if r["checked"].get()}
+        lines = ["GPU %s · 总量 %.1f GiB · 余量 %.1f GiB · 预算 %.1f GiB" % (gpu_name, gpu_gib, head, gpu_gib - head), ""]
+        if not order:
+            lines.append("⚠ 没有可规划的模型卡片(需要 sglang/vllm 卡片且档案可匹配)")
+            self._set_text(self.preview, lines)
+            self._set_text(self.fr_txt, [])
+            self.plan = None
+            self.apply_btn.config(state="disabled")
+            self.result_lbl.config(text="")
+            return
+        plan = planner.allocate(order, protect, concs, self.profiles, gpu_gib, head)
+        self.plan = plan
+        for r in plan["rows"]:
+            if r["ctx"] <= 0:
+                lines.append("× %-9s 预算耗尽 — 权重(%0.1f GiB)都放不下" % (r["model"], r["fixed_gib"]))
+                continue
+            v = "" if r["verified"] else "  ⚠ 估算"
+            lines.append("%-9s [%-6s] ctx %10s  conc %3d  fraction %.3f  显存≈%5.1f GiB%s"
+                         % (r["model"], r["engine"], format(r["ctx"], ","), r["conc"],
+                            r["fraction"], r["total_gib"], v))
+            lines.append("           mem_fraction=%s  %s" % (r["fraction"], r["flags"]))
+        lines.append("")
+        for n in plan["notes"]:
+            lines.append("· " + n)
+        lines.append("合计 %.1f / 预算 %.1f GiB" % (plan["used_gib"], plan["avail_gib"]))
+        self._set_text(self.preview, lines)
+        if len(order) == 2:
+            fr_lines = ["权衡前沿: 给 %s 的上下文 → 剩余给 %s 的最大上下文"
+                        % (order[1], order[0])]
+            for ctx_b, ctx_a, note in planner.frontier_rows(order, concs, self.profiles, gpu_gib, head):
+                fr_lines.append("  %12s → %12s  %s"
+                                % (format(ctx_b, ","), format(ctx_a, ","),
+                                   note.replace("✅", "√").replace("⛔", "×")))
+            self._set_text(self.fr_txt, fr_lines)
+        else:
+            self._set_text(self.fr_txt, ["(权衡前沿需要恰好两个可规划模型)"])
+        ok = plan["feasible"]
+        self.apply_btn.config(state="normal" if ok else "disabled")
+        self.result_lbl.config(text="√ 可行" if ok else "× 不可行 — 见缺口说明",
+                               foreground="#070" if ok else "#c00")
+
+    def _apply(self):
+        if not self.plan or not self.plan["feasible"]:
+            return
+        changed = []
+        for r in self.plan["rows"]:
+            if r["ctx"] <= 0:
+                continue
+            row = next((x for x in self.rows if x["key"] == r["model"]), None)
+            if not row:
+                continue
+            svc = row["svc"]
+            svc["mem_fraction"] = str(r["fraction"])
+            svc["extra_args"] = merge_extra_args(svc.get("extra_args", ""), r["flags"])
+            changed.append(svc.get("name") or svc["id"])
+        save_config(self.app.cfg)
+        msg = "方案已应用到 %s — 重建容器后生效; 启动后请核对日志实际值" % ", ".join(changed)
+        alog(msg)
+        self.app.status(msg)
+        self.result_lbl.config(text="√ 已应用", foreground="#070")
+
+
 class App(tk.Tk):
     POLL_MS = 4000
 
@@ -298,6 +501,7 @@ class App(tk.Tk):
         ttk.Button(bottom, text="刷新状态", command=self._poll_once).pack(side="left", padx=4)
         ttk.Button(bottom, text="授权 Docker…", command=self.ask_docker_pw).pack(side="left", padx=4)
         ttk.Button(bottom, text="生成网关配置 yaml", command=self.gen_gateway).pack(side="left", padx=4)
+        ttk.Button(bottom, text="容量规划…", command=self.open_planner).pack(side="left", padx=4)
         ttk.Button(bottom, text="聊天测试…", command=self.open_chat).pack(side="right", padx=4)
         ttk.Button(bottom, text="打开配置文件目录", command=self.open_cfg_dir).pack(side="right", padx=4)
 
@@ -746,6 +950,9 @@ class App(tk.Tk):
             alog("add_service: %s kind=%s" % (svc.get("name"), kind))
             self.status("已添加「%s」卡片——点它的「启动」即创建容器" % svc.get("name"))
         ttk.Button(top, text="保存并添加卡片", command=save).pack(pady=6)
+
+    def open_planner(self):
+        PlannerWindow(self, self)
 
     def gen_gateway(self, silent=False):
         svc = next((s for s in self.cfg["services"] if s["kind"] == "gateway"), None)
