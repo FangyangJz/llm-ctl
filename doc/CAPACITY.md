@@ -1,105 +1,96 @@
-# 容量账本（Capacity Ledger）
+# 容量规划与并发验证
 
-> 以下为容量计算示例，具体数值需按引擎版本及启动日志校正。
-> 结论速览：**并发超了是降速（排队）不是报错；报错只有三种情况（见下）。**
+[返回首页](../README.md) · [服务配置](configuration.md) · [性能指标](operations.md#推理性能)
 
-## 一、并发超限时到底发生什么？
+容量规划回答两个问题：模型启动时能否放进显存，以及同时服务多条请求时能保留多少上下文。先用规划器估算，再用启动日志和实际负载验证。
 
-### 引擎层：排队降速，永不因并发拒绝
+## 在 Studio 计算方案
 
-SGLang（qwen4，server_args 实证）：
+1. 打开「容量规划」，选择目标显卡。预留显存需要覆盖桌面、其他进程和推理峰值，规划器不会自动扣除当前占用。
+2. 为每个模型设置并发数。填 0 可排除该模型。只有匹配档案的服务才能参与计算。
+3. 选择「均衡分配」或「顺序优先」。均衡策略在给定预算内尽量提高共同上下文上限，顺序策略先分配排在前面的模型。必须保留某个模型的原生上下文时勾选对应选项。
+4. 点击「计算方案」，检查权重、KV 缓存、并发状态和运行开销。若预算不足，先减少并发或取消部分模型的原生上下文保护。
+5. 「应用方案」更新 Web 配置。核对命令、挂载和 GPU 绑定后，选择合适的维护时间重建容器。
 
-- `max_queued_requests: None` → **等待队列无上限**，超出的请求排队，HTTP 连接保持打开
-- `schedule_policy: fcfs` → 先到先服务
-- `retraction_policy: length` → KV 紧张时**回撤**最长请求（释放其 KV，稍后重算）——还是降速，不是拒绝
-- `chunked_prefill_size: 4096` → 超长 prompt 分块预填，decode 不被饿死
+**规划器里的上下文是模型共享的缓存预算。** 例如，某个模型有 262,144 Token 的有效 KV 容量，8 路同时占用、无共享前缀且均匀分配时，每路平均约 32,768 Token，还要为输出和聊天模板留空间。
 
-vLLM（cascade）：`--max-num-seqs 32` 之外的请求进 waiting queue，同样排队；KV 不足时 preemption（重算/换出）。
+## 从命令行计算
 
-### 报错只有三种情况
+从项目根目录运行，使用 Python 标准库即可。
 
-| 情况 | 表现 |  示例 |
-|---|---|---|
-| ① 单请求长度 > context-length | 400 立即拒绝 | ✅ 上下文超限（宣传 1M 实际 464K） |
-| ② 排队太久，超过网关/客户端超时 | 504/timeout（LiteLLM 默认超时未显式配置，数百秒量级） | 并发长期过载时的最终表现 |
-| ③ 显存 OOM 崩溃 | 容器退出 | 配额配错时（如 SGLang 跑 cascade） |
-
-**对 Agent 集群的含义**：30~50 个 Agent 同时说话，超出容量的部分不会失败，只会everyone变慢；慢到网关超时才表现为报错。所以「并发预算」的本质是**延迟预算**，不是成功率预算。
-
-## 二、实测内存账本
-
-### qwen4-35B-A3B (SGLang, fp8 KV) —— 日志精确值
-
-| 项 | 值 | 日志证据 |
-|---|---|---|
-| 权重 | **43.24 GB** | `Load weight end ... mem usage=43.24 GB`（NVFP4 混合精度，比纯 4bit 大） |
-| Mamba 状态缓存 | 4.13 GB / 68 槽（62MB/槽） | `Mamba Cache is allocated. max_mamba_cache_size: 68, conv 0.09GB, ssm 4.04GB` |
-| 每请求 mamba 状态 | 5 槽 = 310 MB | `5 state slots per request` |
-| **并发硬上限** | **13** = ⌊68÷5⌋ | `max_running_requests is capped to 13 by the mamba state cache` |
-| KV 池（@0.56） | 4.42 GB = **464,320 tokens** | `KV Cache is allocated ... #tokens: 464320, K 2.21GB, V 2.21GB` |
-| KV 每 token | **10.05 KB**（fp8，10 个全注意力层） | 4.42GB ÷ 464320；架构：40 层 ÷ full_attention_interval 4 = 10 层 × 2 KV头 × 256 dim × 2(K+V) × 1B |
-| 池外空闲 | 41.22 GB | `Memory pool end. avail mem=41.22 GB` |
-
-### cascade-3-30B-A3B (vLLM, NVFP4) —— 估算值，⚠️ 待重启后日志校正
-
-| 项 | 值 | 来源 |
-|---|---|---|
-| 权重 | ~20.9 GB | 加载记录 |
-| KV 池（@util 0.40） | 16.62 GiB ≈ **262K tokens** | 日志（并行会话据此设 contextWindow=262144） |
-| KV 每 token | **~66-68 KB**（比 qwen4 贵 6.8 倍！） | 16.62GiB ÷ 262K |
-| 并发上限 | 32（`--max-num-seqs`，我们设的） | config |
-| 架构 | 52 层混合（mamba+attention），2 KV 头 × 128 dim，bf16 | 权重目录 config.json |
-
-> ⚠️ 66-68KB/token 与「13 层注意力 × bf16」的理论值（~13KB）对不上，可能含 fp32 状态或 vLLM 对混合架构的额外记账。**重启后看 `docker logs vllm-cascade | grep -i "KV cache size"` 校正此表。**
-
-## 三、容量公式
-
-```
-静态预算   = fraction × 显存总量
-KV 池     = 静态预算 − 权重 − mamba缓存 − CUDA graph/激活(~2-3GB)
-KV tokens = KV 池 ÷ 每token KV
-真实并发   = min(引擎并发上限, KV tokens ÷ 平均每请求上下文)
-共存红线   = 各模型 fraction 之和 ≤ 0.95（留 OOM 余量）
+```bash
+python3 planner.py
+python3 planner.py --gpu pro6000 --headroom 8 --qwen4-conc 4 --cascade3-conc 8
+python3 planner.py --frontier
 ```
 
-## 四、场景推演（96GB 单卡）
+`--frontier` 查看两个模型之间的上下文取舍。经典 Tkinter 版通过底部「容量规划」打开同类工具。命令行预览不会修改容器。
 
-### qwen4 想要原生 1M 上下文
-- 需 KV ≈ 1M × 10.05KB ≈ **10 GB**（现在 4.42GB，缺口 +5.6GB）
-- `--mem-fraction-static` 0.56 → **~0.62-0.65** 即可（权重+mamba 固定 ~47.4GB 不变）
-- ✅ 独占可行；❌ 与 cascade(0.40) 共存：0.62+0.40 ≈ 1.02 超红线
+## 估算方法
 
-### qwen4 想要 30~50 并发（每 Agent 平均 32K 上下文）
-- mamba 是瓶颈：30 并发需 150 槽 ≈ 9.3GB；50 并发需 250 槽 ≈ 15.5GB
-- KV：30×32K=960K tokens ≈ 9.6GB；50×32K=1.6M ≈ 16.5GB
-- 总预算：30 并发 ≈ 43.24+9.3+9.6+3 ≈ **65GB → fraction 0.68**；50 并发 ≈ **78GB → fraction 0.82**
-- 提并发三杠杆（SGLang 日志原文给的）：
-  1. `--max-mamba-cache-size` 调大（直接加槽位，吃预算）
-  2. `--mamba-full-memory-ratio` 调大（mamba 占静态预算比例）
-  3. `--mamba-ssm-dtype bfloat16`（状态减半 → 槽位翻倍）⚠️ 在 NemotronH 上触发过 dtype 崩溃，qwen4 是不同模型，**改前必须先单独试**
-- ❌ 以上任一都与 cascade 共存冲突
+[planner.py](../planner.py) 以 GiB 计算预算。各项含义如下。
 
-### cascade 想要原生 1M 上下文
-- 需 KV ≈ 1M × 68KB ≈ **68 GB** → util ≈ (68+20.9)/96 ≈ **0.92**
-- ❌ 共存完全不可能；⚠️ 独占也差一点（0.92×96=88.3 < 88.9 需求）
-- 实验方向：若 vLLM 支持 cascade 用 fp8 KV（`--kv-cache-dtype fp8`），需求砍半到 ~34GB → util ~0.6 可行（ SGLang 对混合架构 fp8 KV 不兼容，vLLM 未验证）
-- 现实目标：**262K 上下文 + 32 并发上限**（示例配置），或降并发保上下文
+```text
+可分配显存 = 显卡总显存 − 手动预留
+并发状态   = 每请求状态占用 × 并发数
+KV 缓存    = 共享 Token 数 × 每 Token 字节数 ÷ 2³⁰
+模型预算   = 权重 + 运行开销 + 并发状态 + KV 缓存
+```
 
-### 共存预算示例
-- qwen4 0.56 + cascade 0.40 = 0.96 预算，实际占用 ~77GB/96GB
-- qwen4：13 并发硬上限，KV 464K（13 × 35K 平均上下文刚好）
-- cascade：32 并发上限，KV 262K（32 × 8K 刚好；32K 上下文时只够 ~8 并发）
+多模型预算之和应小于等于可分配显存。SGLang 的静态池和 vLLM 的显存利用率口径不同，比例相加不能代替整卡峰值。GPU 计算资源也会影响首字延迟和吞吐。
 
-## 五、对 30~50 Agent 目标的现实结论
+### 内置档案
 
-1. **示例配置的真实并发能力：qwen4 13 + cascade 32**，50 个 Agent 同时活跃必然排队（降速不报错，但延迟失控后网关超时会变报错）
-2. 想真扛 30~50：qwen4 **独占整卡** + mamba 扩槽 + fraction 提到 0.68~0.82；cascade 让位（或接受它只有 8~32 并发的弹性空间）
-3. 折中现实方案：**控制每 Agent 上下文**（pi 的 maxTokens=65536 已限流输出；历史压缩策略决定输入规模）——上下文越小，同样 KV 池能养的 Agent 越多
-4. 排队可视化：给 app 加「队列体检」——vLLM 有现成 Prometheus `/metrics`（`num_requests_running`/`num_requests_waiting`/`gpu_cache_usage_perc`）；SGLang 需开 `--enable-metrics`。把「隐形降速」变成仪表盘上的可见数字
+下表是源代码内的参考值，适用于对应档案的估算。更换模型版本、量化方式、计算内核或引擎后应重新校准。
 
-## 六、待验证清单（重启后）
+| 档案 | 权重 GiB | KV 字节 / Token | 每请求状态 GiB | 运行开销 GiB | 数据来源 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `qwen4` | 43.24 | 10,238 | 0.31 | 3.5 | 早期 SGLang 日志 |
+| `cascade3` | 20.90 | 68,157 | 0 | 2.5 | vLLM 估算，需复核 |
 
-- [ ] `docker logs vllm-cascade | grep -i "KV cache size"` → 校正 cascade 每 token 值与真实容量
-- [ ] qwen4 按新配置重建（`--context-length 464320`）→ 日志确认 `max_total_num_tokens` 与宣传一致
-- [ ] 工具调用验收（tool_calls 字段）
-- [ ] （可选实验）qwen4 `--mamba-ssm-dtype bfloat16` 单独试崩不崩 → 决定并发杠杆 3 是否可用
+档案中的 0 表示没有单独估算该项。混合架构的状态可能已计入其他内存池。以 Qwen4 档案为例，每请求占 5 个 Mamba 状态槽；如果某次启动只分配了 68 槽，单看状态槽最多能容纳 13 路。具体部署还受 KV 容量、引擎调度参数等限制。
+
+### 校准档案
+
+```bash
+docker logs sglang-qwen4 2>&1 | grep -Ei 'max_total_num_tokens|max_running_requests|KV Cache|Mamba Cache|Load weight'
+docker logs vllm-cascade 2>&1 | grep -Ei 'GPU KV cache size|Available KV cache memory|Model loading|Maximum concurrency'
+```
+
+用同一次启动的可用 KV 字节数除以对应 Token 容量，得到每 Token 的近似开销。对于分组缓存、混合架构和动态扩容，日志中的逻辑容量可能与物理分配不同。还需要结合运行中的缓存占用和请求抢占检查结果。
+
+运行 `python3 planner.py --dump-profiles` 可导出当前档案到 `~/.config/llm-ctl/profiles.json`。命令会覆盖同名文件，请先备份。编辑后重新运行规划器即可，已有服务不会自动更改。
+
+## 分档压测
+
+测试前确认两个模型已就绪，且实际别名、端口和上下文上限符合脚本中的设置。脚本使用合成输入，要求返回指定长度，会占用显存和算力并计入统计。先从小负载开始，避免与日常任务争用。
+
+| 脚本 | 路径及用途 |
+| --- | --- |
+| [双模型分档](../benchmarks/dual-20261229/stress.py) | 直连两个引擎，依次指定每模型并发、输入长度、输出长度和随机种子 |
+| [长上下文直连](../benchmarks/limit-1m/stress.py) | Qwen4 单路 1M，Cascade-3 持续补充 8 路 64K |
+| [单模型网关](../benchmarks/gateway-1m/check.py) | 从 Web 聊天经网关验证 Qwen4 的完整 1M 流式响应 |
+| [双模型网关](../benchmarks/gateway-dual/stress.py) | 同时经网关发起 1M 和 8 路 64K 请求，检查时延和流结束标记 |
+
+以下示例先用每模型 1 路、8,192 输入和 256 输出验证直连。脚本将数据写入当前目录，同一组参数和种子会覆盖同名文件。
+
+```bash
+PYTHON="$PWD/web/.venv/bin/python"
+(
+  cd benchmarks/dual-20261229
+  "$PYTHON" stress.py 1,8192,256,101
+  "$PYTHON" summarize.py
+)
+```
+
+长上下文和双模型网关脚本接收一个或多个整数种子，在各自目录生成 `run<种子>.json`。执行同目录的 `summarize.py` 汇总为 `report.md`。原始数据和本地报告默认不进 Git。
+
+## 根据结果调整
+
+| 观测结果 | 优先处理 |
+| --- | --- |
+| 服务还未就绪就显存不足 | 查看其他进程占用，检查 GPU 绑定、权重开销和引擎预分配比例。 |
+| 输入超长返回 400 | 检查聊天模板、历史、输入与预留输出之和，同时核对引擎和客户端上限。 |
+| 缓存接近用满且频繁抢占 | 降低长请求并发，减少上下文预算，或给该模型留更多缓存空间。 |
+| 显存仍有余量但首字延迟很高 | 对比排队、预填充与解码阶段。大量长输入同时到达时，先尝试错峰提交。 |
+| 直连成功但网关超时 | 检查实际生效的网关配置、客户端读取超时和可能存在的反向代理。 |

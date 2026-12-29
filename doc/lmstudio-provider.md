@@ -1,11 +1,10 @@
 # Pi 本地模型统一接入文档（lmstudio provider）
 
-> 目标：**Pi 里的模型身份永远是 `lmstudio/<模型名>`**。后端换成 LM Studio、SGLang、vLLM、Ollama 或任意 OpenAI 兼容服务，**Pi 的配置一个字都不用改**。
->
-> 本文档自包含：换机器时照着做即可，所有文件内容都收录在下面。
-> 最后更新：2026-12-29（适配 Pi 1.12.0）
+[返回首页](../README.md) · [服务配置](configuration.md) · [Pi 的 LiteLLM 插件](pi-litellm.md)
 
----
+本指南适用于希望在 Pi 中保留 `lmstudio/<模型名>` 的用户。使用自定义扩展连接任意 OpenAI 兼容服务。若直接使用 `litellm/<模型名>`，请参考 [LiteLLM 插件安装步骤](pi-litellm.md)。
+
+示例基于 Pi 1.12.0。
 
 ## 1. 架构
 
@@ -16,7 +15,7 @@ Pi (永远只认 lmstudio/<model>)
  ▼
 本地端点（lmstudio.json 里的 url 指谁就是谁）
  │
- ├─ 方案 A：LiteLLM 网关（推荐，多后端聚合）──→ SGLang:30001 / SGLang:30002 / LM Studio:1234 / ...
+ ├─ 方案 A：LiteLLM 网关（推荐，多后端聚合）──→ SGLang:30001 / vLLM:30002 / LM Studio:1234 / ...
  ├─ 方案 B：直连 LM Studio（:1234）
  └─ 方案 C：直连 SGLang / vLLM / Ollama 等
 ```
@@ -257,37 +256,18 @@ pi --list-models lmstudio
 
 ## 4. 三种后端接法
 
-### 方案 A：LiteLLM 网关聚合（本机现状，推荐多后端时用）
+### 方案 A：LiteLLM 聚合多个后端
 
-网关把 SGLang、LM Studio 等聚到一个端口，Pi 只认网关。本机网关配置
-`/srv/llm-ctl/SGLang/litellm_config.yaml`：
+按照[网关配置示例](configuration.md#litellm-网关)挂载 YAML。将 `lmstudio.json` 的 URL 设为 `http://127.0.0.1:11434`。保持网关别名不变时，可通过修改对应路由切换后端。
+
+要在同一网关添加 LM Studio，在 `model_list` 中追加以下条目，并给网关进程设置 `LM_STUDIO_API_BASE=http://127.0.0.1:1234`。把占位模型 ID 改为本机实际值，再重新加载网关配置。
 
 ```yaml
-model_list:
-  - model_name: qwen4-35b-a3b
-    litellm_params:
-      model: openai/qwen4-35b-a3b          # openai/ = 任意 OpenAI 兼容后端
-      api_base: http://127.0.0.1:30001/v1  # SGLang Qwen4
-      api_key: EMPTY
-  - model_name: cascade-3
-    litellm_params:
-      model: openai/cascade-3
-      api_base: http://127.0.0.1:30002/v1  # SGLang Cascade-3
-      api_key: EMPTY
-  # 要挂 LM Studio 的模型，加一条（LiteLLM 原生支持 lm_studio/ 前缀）：
-  # - model_name: 网关里显示的名字
-  #   litellm_params:
-  #     model: lm_studio/<LM-Studio里的模型key>
-  #     api_key: lmstudio
-  # 并给网关进程设环境变量 LM_STUDIO_API_BASE=http://127.0.0.1:1234
-general_settings:
-  dangerously_permit_weak_or_unset_master_key: true
+- model_name: local-model
+  litellm_params:
+    model: lm_studio/<模型 ID>
+    api_key: lmstudio
 ```
-
-启动：`litellm --config /path/to/litellm_config.yaml --host 0.0.0.0 --port 11434`
-（本机跑在 Docker 容器里，host 网络）。`lmstudio.json` 的 url 指向 `http://127.0.0.1:11434`。
-
-**换后端 = 只改这份 yaml**，Pi 无感。
 
 ### 方案 B：直连 LM Studio（不用网关）
 

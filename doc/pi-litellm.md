@@ -1,6 +1,8 @@
 # Pi Agent 通过 Tailscale 使用本机 LiteLLM
 
-默认模型为 `litellm/qwen4-35b-a3b`，网关根地址为 `http://gateway.example.invalid:11434`。此地址供已获准访问网关的 Tailscale 客户端使用。控制台的 8765 端口仅供本机使用。
+[返回首页](../README.md) · [网关配置](configuration.md#litellm-网关) · [自定义 lmstudio 提供方](lmstudio-provider.md)
+
+本例的默认模型为 `litellm/qwen4-35b-a3b`，网关根地址为 `http://gateway.example.invalid:11434`。此地址供已获准访问网关的 Tailscale 客户端使用。控制台的 8765 端口仅供本机使用。
 
 下文以 pi-provider-litellm 5.1.0 为例。请将 gateway.example.invalid 替换为自己的网关主机名或 Tailscale 地址。
 
@@ -85,7 +87,7 @@ npm_config_registry=https://registry.npmjs.org pi install npm:pi-provider-litell
 }
 ```
 
-网关曾通报 1,048,576，但实际服务在请求时返回 464,320 的上下文上限。这里将单次输出限制为 16,384。调整推理服务容量后按实际限制重新核对。
+这里的 464,320 和 16,384 分别是示例上下文与单次输出上限。按引擎实际启动参数和可用缓存调整，输入、历史、模板及输出合计不能超过上下文上限。
 
 ### 4. 刷新并验证默认路由
 
@@ -117,7 +119,7 @@ sys.exit(not ok)'
 | TLS wrong version number | 11434 使用 HTTP，检查是否误存成 HTTPS |
 | /api/v1/models 返回 404 | 检查旧 pi-lmstudio 插件和地址中的 /api 前缀 |
 | Unknown provider 或首次启动没模型 | 5.1.0 插件启动发现最多等待 3 秒。按上方命令显式刷新，检查是否从 Pi 的模型库读出模型 |
-| ContextWindowExceededError | 检查 models.json 覆盖值，模型列表应显示 464.3K 和 16.4K |
+| ContextWindowExceededError | 检查 models.json 覆盖值，确认客户端的上下文和输出限制与当前引擎一致 |
 | /v1/skills、/mcp 或预算查询报错 | 当前网关未配置这些扩展服务，保留上述三个关闭选项 |
 
 回退时，先退出 Pi，再按备份恢复原插件和 settings.json。原先没有 models.json 时，仅移除本次添加的模型覆盖项。保留后续新增的配置。
