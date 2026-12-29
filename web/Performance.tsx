@@ -1,3 +1,4 @@
+import LoadTrend from "./LoadTrend";
 import { useEffect, useState } from "react";
 import { Activity, Clock, Copy, Layers, Zap } from "lucide-react";
 
@@ -19,6 +20,139 @@ export function Reading({ r }: { r: Row }) {
       {rate(r.rate)} tok/s　首字 {latency(r.ttft)}　输入 {r.prompt ?? "—"} ·
       输出 {r.output ?? "—"}　{r.seconds.toFixed(2)} s
     </small>
+  );
+}
+
+function EngineLoad({ e }: { e: Row }) {
+  if (e.message)
+    return (
+      <div className="loadOffline">
+        {e.model || e.service} · {e.message}
+        {!!e.trend?.length && <LoadTrend points={e.trend} />}
+      </div>
+    );
+  const recent: Row[] = e.trend?.slice(-3) ?? [];
+  const speed = recent.at(-1)?.[4] ?? e.throughput;
+  const continuous = recent.length === 3 && e.sampled - recent[0][0] < 7;
+  const queued = continuous && recent.every((p) => p[2] > 0);
+  const busy = Object.keys(recent.at(-1)?.[5] ?? {}).filter(
+    (id) => continuous && recent.every((p) => p[5]?.[id] >= 90),
+  );
+  const pressure = e.kv >= 0.9;
+  let tip =
+    e.waiting == null
+      ? "缺少排队指标"
+      : e.waiting > 0
+        ? "有请求等待，继续观察"
+        : pressure
+          ? "KV 缓存余量较少，当前无排队"
+          : "当前无排队";
+  if (queued && e.waiting > 0) {
+    tip = pressure
+      ? "可能受 KV 缓存限制，建议缩短历史或降低并发"
+      : busy.length && e.kv != null
+        ? "可能受 GPU 处理能力限制，请核对模型所在显卡"
+        : "持续排队，检查并发上限和长输入预填充";
+  }
+  const tokens = (n: number) =>
+    (n / 10000).toLocaleString("zh-CN", { maximumFractionDigits: 1 });
+  return (
+    <section className="loadModel">
+      <div className="loadTitle">
+        <b>{e.model || e.service}</b>
+        <small>
+          {e.kind} · {new Date(e.sampled * 1000).toLocaleTimeString("zh-CN")}
+        </small>
+      </div>
+      <div className="loadMetrics">
+        <div>
+          <small>运行中</small>
+          <strong>{e.running ?? "—"}</strong>
+        </div>
+        <div>
+          <small>排队中</small>
+          <strong className={e.waiting > 0 ? "hot" : ""}>
+            {e.waiting ?? "—"}
+          </strong>
+        </div>
+        <div>
+          <small>KV Cache 利用率</small>
+          <strong className={pressure ? "hot" : ""}>
+            {e.kv == null ? "—" : (100 * e.kv).toFixed(1) + "%"}
+          </strong>
+          {e.kv != null && (
+            <div className="loadBar">
+              <div style={{ width: Math.min(100, 100 * e.kv) + "%" }} />
+            </div>
+          )}
+          {e.capacity > 0 && e.used != null && (
+            <small>
+              {tokens(e.used)} / {tokens(e.capacity)} 万 tokens
+            </small>
+          )}
+        </div>
+        <div>
+          <small>总生成速度</small>
+          <strong>{rate(speed)}</strong> <small>tok/s</small>
+        </div>
+      </div>
+      <div className={pressure || e.waiting > 0 ? "hot" : "loadNote"}>
+        {tip}
+        {busy.length > 0 &&
+          " · GPU " + busy.join("、") + " 连续 3 次采样 ≥ 90%"}
+      </div>
+      <LoadTrend points={e.trend ?? []} />
+    </section>
+  );
+}
+
+export function LoadPanel({ engines }: { engines: Row[] }) {
+  return (
+    <article className="loadPanel">
+      <div className="loadTitle">
+        <b>实时推理负载</b>
+        <small>引擎直采 · 含外部调用</small>
+      </div>
+      {engines.map((e) => (
+        <EngineLoad key={e.service} e={e} />
+      ))}
+      {!engines.length && <small>暂无匹配引擎</small>}
+      <details>
+        <summary>如何判断瓶颈？</summary>
+        连续 3 次采样排队且 KV 利用率 ≥ 90% 时，提示缓存压力。缓存有余量、同时有
+        GPU 持续繁忙时，提示可能受算力限制。GPU
+        为整机采样，其他任务也会影响判断。KV
+        是共享缓存，单次请求超出上下文窗口需查看请求错误。生成速度为整个引擎的输出吞吐量，vLLM
+        按相邻采样估算。多实例展示最高缓存利用率。
+      </details>
+    </article>
+  );
+}
+
+export function HomeLoad({ api }: { api: (path: string) => Promise<Row[]> }) {
+  const [rows, setRows] = useState<Row[] | null>();
+  useEffect(() => {
+    let done = false,
+      timer: number;
+    async function poll() {
+      const result = await api("live").catch(() => null);
+      if (!done) {
+        setRows(result);
+        timer = window.setTimeout(poll, 2500);
+      }
+    }
+    poll();
+    return () => {
+      done = true;
+      clearTimeout(timer);
+    };
+  }, [api]);
+  return rows ? (
+    <LoadPanel engines={rows} />
+  ) : (
+    <article>
+      {rows === null ? "实时指标暂不可用" : "正在读取推理负载…"}
+    </article>
   );
 }
 
@@ -91,6 +225,7 @@ export default function Performance({
       {error && <p className="warn">{error}</p>}
       {data && (
         <>
+          {!error && <LoadPanel engines={data.engines} />}
           <div className="grid stats">
             <article>
               <small>

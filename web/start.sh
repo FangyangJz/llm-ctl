@@ -22,7 +22,7 @@ if [[ ! -e web/.venv/.ready || web/requirements.txt -nt web/.venv/.ready ]]; the
     web/.venv/bin/python -m pip install -r web/requirements.txt
     touch web/.venv/.ready
 fi
-if [[ web/Models.tsx -nt web/dist/index.html || web/stream.ts -nt web/dist/index.html || web/Performance.tsx -nt web/dist/index.html || web/Catalog.tsx -nt web/dist/index.html || ! -e web/dist/index.html || web/main.tsx -nt web/dist/index.html || web/style.css -nt web/dist/index.html || web/index.html -nt web/dist/index.html || web/package-lock.json -nt web/dist/index.html ]]; then
+if [[ web/LoadTrend.tsx -nt web/dist/index.html || web/Models.tsx -nt web/dist/index.html || web/stream.ts -nt web/dist/index.html || web/Performance.tsx -nt web/dist/index.html || web/Catalog.tsx -nt web/dist/index.html || ! -e web/dist/index.html || web/main.tsx -nt web/dist/index.html || web/style.css -nt web/dist/index.html || web/index.html -nt web/dist/index.html || web/package-lock.json -nt web/dist/index.html ]]; then
     (cd web && npm ci && npm run build)
 fi
 export LLM_WEB_PORT="${LLM_WEB_PORT:-8765}"

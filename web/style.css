@@ -642,3 +642,34 @@ nav {
 .catalog .model-meta > span {
   overflow-wrap: anywhere;
 }
+
+.loadPanel { font-variant-numeric: tabular-nums; }
+.loadTitle { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; overflow-wrap:anywhere; }
+.loadModel,.loadOffline { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+.loadModel b { color:var(--accent); }
+.loadMetrics { display:grid; grid-template-columns:1fr 1fr 1.6fr 1.2fr; gap:16px; margin:10px 0; }
+.loadMetrics small:first-child { display:block; }
+.loadMetrics strong { font-size:24px; font-weight:600; }
+.loadBar { height:5px; border-radius:4px; background:#353742; overflow:hidden; margin:3px 0; }
+.loadBar div { background:var(--accent); height:100%; transition:width .3s; }
+.loadNote { color:#80dec0; }
+.loadPanel .hot { color:#ffc078; }
+.loadPanel .hot + .loadBar div { background:#ffc078; }
+.loadOffline,.loadPanel details { font-size:13px; color:#abaebb; }
+.loadPanel details { margin-top:10px; }
+.loadPanel summary { cursor:pointer; }
+@media(max-width:900px){ .loadMetrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.trend { margin-top: 15px; background:#13141a; border-radius:12px; padding:14px; font-variant-numeric:tabular-nums; }
+.trendHead,.trendAxis { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.trendHead > div { margin-left:auto; display:flex; gap:3px; }
+.trendHead button { padding:4px 9px; font-size:12px; border:0; }
+.trendHead button[aria-pressed=true] { background:#393254; color:#d9cfff; }
+.trendRows { margin:10px 0 4px; --left:96px; --right:46px; }
+.trendRow { display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right); align-items:center; margin:6px 0; }
+.trendRow b {display:block;font-size:16px}
+.trendRow svg { width:100%; height:60px; cursor:crosshair; touch-action:pan-y; }
+.trendRow > small {text-align:right;line-height:42px;height:60px;margin-top:-21px;font-size:11px}
+.trendAxis {margin:0 var(--right) 0 var(--left);justify-content:space-between;color:#a5a8b7;font-size:11px}
+.trendAxis b {color:#e7e5fa}
+@media(max-width:650px){.trendRows{--left:68px;--right:33px}.trend{padding:8px}.trendAxis{gap:2px;font-size:10px}.trendRow small{font-size:10px}}

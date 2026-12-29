@@ -1,5 +1,6 @@
 """Request measurements for the local chat relay. No prompts or answers are logged."""
 import asyncio
+from collections import deque
 import re
 import json
 import math
@@ -19,6 +20,13 @@ def engine_counts(text):
     for engine in ("sglang", "vllm"):
         names[f"{engine}:prompt_tokens_total"] = "prompt"
         names[f"{engine}:generation_tokens_total"] = "output"
+    names.update({
+        "sglang:num_running_reqs": "running", "sglang:num_queue_reqs": "waiting",
+        "sglang:token_usage": "kv", "sglang:gen_throughput": "throughput",
+        "sglang:num_used_tokens": "used", "sglang:max_total_num_tokens": "capacity",
+        "vllm:num_requests_running": "running", "vllm:num_requests_waiting": "waiting",
+        "vllm:kv_cache_usage_perc": "kv", "vllm:gpu_cache_usage_perc": "kv",
+    })
     totals = {}
     for line in text.splitlines():
         name = re.split(r"[{\s]", line, maxsplit=1)[0]
@@ -26,11 +34,16 @@ def engine_counts(text):
             continue
         sample = line.rsplit("}", 1)[-1] if "{" in line else line[len(name):]
         try:
-            value = int(float(sample.split()[0]))
+            value = float(sample.split()[0])
+            if not math.isfinite(value) or value < 0:
+                continue
         except (ValueError, IndexError, OverflowError):
             continue
         key = names[name]
-        totals[key] = totals.get(key, 0) + value
+        if key == "kv":
+            totals[key] = max(totals.get(key, 0), value)
+        else:
+            totals[key] = totals.get(key, 0) + (value if key == "throughput" else int(value))
     return totals
 
 
@@ -42,9 +55,60 @@ async def engine_stats(client, svc):
             return dict(row, message="需重建容器启用指标")
         res.raise_for_status()
         counts = engine_counts(res.text)
-        return {**row, **counts} if counts else dict(row, message="暂无计数")
+        return {**row, **counts, "sampled": time.time()} if counts else dict(row, message="暂无计数")
     except httpx.HTTPError:
         return dict(row, message="离线或指标不可用")
+
+
+class LoadHistory:
+    """One hour of engine gauges, shared by all local dashboards."""
+
+    def __init__(self):
+        self.series = {}
+        self.latest = None
+
+    def record(self, rows, cards=()):
+        gpu = {str(index): util for index, _, _, _, util in cards if 0 <= util <= 100}
+        live = {}
+        for row in rows:
+            key = (row["service"], row["model"])
+            points = live[key] = self.series.get(key, deque(maxlen=1441))
+            now = row.get("sampled", time.time())
+            while points and points[0][0] < now - 3600:
+                points.popleft()
+            if "sampled" not in row:
+                continue
+            speed = row.get("throughput")
+            if row.get("running") == 0:
+                speed = 0
+            elif speed is None and points and row.get("output") is not None:
+                previous = points[-1]
+                dt = now - previous[0]
+                if 0 < dt < 8 and previous[6] is not None and row["output"] >= previous[6]:
+                    speed = (row["output"] - previous[6]) / dt
+            points.append((now, row.get("running"), row.get("waiting"), row.get("kv"),
+                           speed, gpu, row.get("output")))
+        self.series = live
+        self.latest = rows
+
+    def snapshot(self, model):
+        return [dict(row, trend=[p[:6] for p in self.series[row["service"], row["model"]]])
+                for row in self.latest if not model or row["model"] == model]
+
+    async def collect(self, read, gpu_info):
+        async with httpx.AsyncClient(trust_env=False, timeout=1) as client:
+            while True:
+                start = time.monotonic()
+                try:
+                    engines = [s for s in read()["services"] if s["kind"] in ("sglang", "vllm")]
+                    # Poll the host once alongside all engines, independent of open tabs.
+                    cards, *rows = await asyncio.gather(
+                        asyncio.to_thread(gpu_info), *(engine_stats(client, s) for s in engines))
+                    self.record(rows, cards)
+                except Exception:
+                    self.latest = None
+                    logging.exception("Engine sampling failed")
+                await asyncio.sleep(max(.1, 2.5 - (time.monotonic() - start)))
 
 
 class Meter:
@@ -85,6 +149,7 @@ class Monitor:
         self.manager = manager
         self.db = root / "requests.sqlite"
         self.active = set()
+        self.load = LoadHistory()
         with closing(sqlite3.connect(self.db)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS requests(started REAL, body TEXT)")
             db.execute("CREATE INDEX IF NOT EXISTS by_time ON requests(started)")
@@ -252,11 +317,18 @@ class Monitor:
             report = await anyio.to_thread.run_sync(self.report, hours, model)
             report["active"] = [dict(m.data, seconds=time.monotonic()-m.start)
                                 for m in self.active if not model or m.data["model"] == model]
+            report["engines"] = await live(model)
+            return report
+
+        @routes.get("/api/live")
+        async def live(model: str = ""):
+            if self.load.latest is not None:
+                return self.load.snapshot(model)
             engines = [s for s in read()["services"] if s["kind"] in ("sglang", "vllm")
                        and (not model or s.get("served_model_name") == model)]
             async with httpx.AsyncClient(trust_env=False, timeout=1) as client:
-                report["engines"] = await asyncio.gather(*(engine_stats(client, s) for s in engines))
-            return report
+                return await asyncio.gather(*(engine_stats(client, s) for s in engines))
+
 
         @routes.get("/v1/models")
         async def models(request: Request):

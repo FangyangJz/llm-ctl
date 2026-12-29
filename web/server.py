@@ -33,9 +33,13 @@ builders = dict(sglang=legacy.build_sglang_command, vllm=legacy.build_vllm_comma
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(manager.sweep())
+    sampler = asyncio.create_task(monitor.load.collect(read, legacy.gpu_info))
     try:
         yield
     finally:
+        sampler.cancel()
+        with suppress(asyncio.CancelledError):
+            await sampler
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

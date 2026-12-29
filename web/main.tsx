@@ -32,7 +32,7 @@ import {
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import "./style.css";
-import Performance, { Reading } from "./Performance";
+import Performance, { HomeLoad, Reading } from "./Performance";
 import { readChat } from "./stream";
 import { Schedule, Compare } from "./Models";
 import Catalog from "./Catalog";
@@ -852,6 +852,7 @@ function App() {
             Docker 不可用，请检查守护进程和用户权限。{data.error}
           </p>
         )}
+        {page === 0 && <HomeLoad api={api} />}
         {(page === 0 || page === 3) && (
           <div className="grid gpu">
             {!data.gpu.length && (

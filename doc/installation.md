@@ -21,7 +21,7 @@
 ./desktop/install.sh
 ```
 
-构建输出为 `dist/llm-ctl-x86_64.AppImage`。安装脚本将其复制到 `~/Applications/`，写入图标和桌面菜单，并把已有安装包和菜单项备份到 `~/Applications/llm-ctl-backups/<时间戳>/`。
+构建输出为 `dist/llm-ctl-x86_64.AppImage`。安装脚本将其复制到 `~/Applications/`，写入图标和桌面菜单，直接替换已有安装包和菜单项。
 
 只有成品包时，将它放在 `~/Applications/`，无需在目标机器上安装 Python 和 Node.js。遇到 `libfuse.so.2` 缺失时可用解包模式启动。
 
@@ -92,7 +92,7 @@ xvfb-run -a python3 -m unittest test_desktop_close
 
 ## 回退与卸载
 
-回退前关闭桌面窗口，从同一备份目录恢复 AppImage 和桌面入口到原位置。若独立 Web 后端仍在运行，窗口会继续复用它。
+回退前关闭桌面窗口，从所需版本的源码重新构建并安装。若独立 Web 后端仍在运行，窗口会继续复用它。
 
 仅卸载 Studio 时，关闭窗口、停止独立服务，再移除下列文件。
 
