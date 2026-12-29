@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LLM 服务控制台
+GenericName=llm-ctl Studio
+Comment=本地模型库、推理服务、聊天、性能对比与自动调度
+Exec=llm-ctl
+Icon=llm-ctl
+Terminal=false
+Categories=System;
+StartupWMClass=Llm-ctl
+Keywords=llm;Studio;SGLang;vLLM;模型;

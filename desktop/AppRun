@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(dirname "$(readlink -f "$0")")
+export LLM_WEB_PORT="${LLM_WEB_PORT:-8765}"
+[[ "$LLM_WEB_PORT" =~ ^[0-9]{1,5}$ ]] || exit 2
+export CTL_URL="http://127.0.0.1:$LLM_WEB_PORT/" CTL_ICON="$here/llm-ctl.svg"
+export CTL_SERVER="$here/usr/lib/llm-ctl-server/llm-ctl-server"
+logdir="${XDG_STATE_HOME:-$HOME/.local/state}/llm-ctl"
+mkdir -p "$logdir"
+log="$logdir/desktop.log"
+fail() {
+    echo "$1" >&2
+    if command -v kdialog >/dev/null; then kdialog --error "$1" || true; fi
+    exit 1
+}
+ready() {
+    curl -fsS --noproxy '*' --max-time 1 "$CTL_URL" 2>/dev/null | grep -q '<title>llm-ctl Studio</title>'
+}
+cleanup() {
+    if [[ -n ${server_pid:-} ]]; then
+        kill -TERM -- "-$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+if ! ready; then
+    command=("$CTL_SERVER")
+    if [[ -S /var/run/docker.sock && ! -w /var/run/docker.sock && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]] &&
+       [[ " $(id -nG "$(id -un)") " == *" docker "* ]] &&
+       [[ $(docker context show 2>/dev/null) == default ]] &&
+       sg docker -c 'test -w /var/run/docker.sock' </dev/null 2>/dev/null; then
+        command=(sg docker -c 'exec "$CTL_SERVER"')
+    fi
+    setsid "${command[@]}" </dev/null >>"$log" 2>&1 &
+    server_pid=$!
+    for i in {1..100}; do
+        if ready; then break; fi
+        kill -0 "$server_pid" 2>/dev/null || break
+        sleep .1
+    done
+    ready || fail "无法启动控制台，请检查端口 $LLM_WEB_PORT 和日志 $log"
+fi
+"$here/usr/bin/llm-ctl" >>"$log" 2>&1 || fail "桌面窗口启动失败。请检查 WebKitGTK 4.1 和日志 $log"

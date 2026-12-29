@@ -193,6 +193,8 @@ def build_sglang_command(svc):
     extra = svc.get("extra_args", "").strip()
     if extra:
         args += shlex.split(extra)
+    if "--enable-metrics" not in args:
+        args.append("--enable-metrics")
     return ["docker"] + args
 
 
@@ -239,6 +241,8 @@ def gen_gateway_yaml(cfg):
             "      api_base: http://127.0.0.1:%d/v1" % svc["port"],
             "      api_key: EMPTY",
         ]
+    lines += ["litellm_settings:", "  request_timeout: 300",
+              "router_settings:", "  timeout: 300", "  stream_timeout: 300"]
     lines += ["general_settings:", "  dangerously_permit_weak_or_unset_master_key: true"]
     return "\n".join(lines) + "\n"
 
@@ -456,6 +460,7 @@ class App(tk.Tk):
         self.docker = Docker()
         self.ui_queue = queue.Queue()
         self._stop = threading.Event()
+        self._log_windows = set()
         self.cards = {}
 
         self._build_ui()
@@ -533,7 +538,8 @@ class App(tk.Tk):
 
     def _drain_queue(self):
         try:
-            while True:
+            # Bound each batch so continuous log traffic cannot starve window events.
+            for _ in range(100):
                 fn = self.ui_queue.get_nowait()
                 try:
                     fn()
@@ -565,7 +571,6 @@ class App(tk.Tk):
                  "sudo usermod -aG docker $USER 然后注销重登。")
         self.perm_banner.configure(cursor="hand2")
         self.perm_banner.bind("<Button-1>", lambda e: self.ask_docker_pw())
-        self.after(200, self.ask_docker_pw)
 
     def ask_docker_pw(self):
         from tkinter import simpledialog
@@ -989,19 +994,33 @@ class App(tk.Tk):
         t.pack(fill="both", expand=True)
         state = {"proc": None, "on": True}
 
+        guard = threading.Lock()
+
         def kill():
-            state["on"] = False
-            p = state["proc"]
-            if p and p.poll() is None:
-                p.terminate()
-            top.destroy()
+            self._log_windows.discard(kill)
+            with guard:
+                state["on"] = False
+                p = state["proc"]
+            try:
+                if p and p.poll() is None:
+                    p.terminate()
+            except OSError as exc:
+                alog("log shutdown: %s" % exc)
+            finally:
+                top.destroy()
+
+        self._log_windows.add(kill)
 
         def work():
             cmd = (["sudo", "-S", "-p", ""] if self.docker._use_sudo else []) + \
                   ["docker", "logs", "-f", "--tail", "200", name]
             try:
-                p = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.docker._use_sudo else None,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                with guard:
+                    if not state["on"]:
+                        return
+                    p = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.docker._use_sudo else None,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    state["proc"] = p
                 if self.docker._use_sudo:
                     try:
                         p.stdin.write((self.docker._pw + "\n").encode())
@@ -1009,14 +1028,17 @@ class App(tk.Tk):
                         p.stdin.close()
                     except Exception:
                         pass
-                state["proc"] = p
                 for raw in iter(p.stdout.readline, b""):
                     if not state["on"]:
                         break
                     line = raw.decode(errors="replace")
                     self.ui(lambda line=line: state["on"] and (t.insert("end", line), t.see("end")))
             except Exception as e:
-                self.ui(lambda e=e: t.insert("end", "日志读取失败: %s\n" % e))
+                self.ui(lambda e=e: state["on"] and t.insert("end", "日志读取失败: %s\n" % e))
+            finally:
+                if state["proc"] is not None:
+                    state["proc"].stdout.close()
+                    state["proc"].wait()
 
         ttk.Button(top, text="停止跟随并关闭", command=kill).pack(side="bottom", pady=4)
         threading.Thread(target=work, daemon=True).start()
@@ -1162,13 +1184,17 @@ class App(tk.Tk):
 
     # ---------- 退出 ----------
     def _on_close(self):
+        if self._stop.is_set():
+            return
         self._stop.set()
-        for p in self.log_procs.values():
-            try:
-                p.terminate()
-            except Exception:
-                pass
-        self.destroy()
+        try:
+            for close in list(self._log_windows):
+                try:
+                    close()
+                except Exception as exc:
+                    alog("log window close failed: %s" % exc)
+        finally:
+            self.destroy()
 
 
 if __name__ == "__main__":

@@ -1,12 +1,20 @@
 # llm-ctl —— 双引擎 LLM 服务桌面控制台
 
-纯 Python 标准库（tkinter）写的图形化管理工具：在一台工作站上管理 **SGLang / vLLM 双引擎**的多个 LLM 容器服务，外加 **LiteLLM 统一网关**，一键启停、显存监控、日志查看、聊天测试、网关配置生成。
+默认桌面入口为 **llm-ctl Studio**，使用 GTK 3 和 WebKitGTK 4.1 显示 Web v1.3 界面。AppImage 内置前端和 Python 后端。应用菜单中搜索「LLM 服务控制台」。
+
+打开时复用本机 8765 端口已运行的控制台，关窗不会停止独立运行的 Web 服务。无服务时自动启动包内后端，随窗口退出，因此此模式下下载会暂停，进行中的请求可能被中断。两种模式都不在退出时停止模型容器。桌面日志位于 `~/.local/state/llm-ctl/desktop.log`。
+
+[Web 版配置及功能](#web-控制台-v13) 也适用于新版 AppImage。原 Tkinter 入口 `python3 llm_ctl.py` 保留，下文旧版窗口相关说明仅适用于该入口。
+
+在一台工作站上管理 **SGLang / vLLM 双引擎**的多个 LLM 容器服务，外加 **LiteLLM 统一网关**，一键启停、显存监控、日志查看、聊天测试、网关配置生成。
 
 部署示例：在同一台工作站运行 SGLang 与 vLLM，通过 LiteLLM 提供统一入口。
 
 示例存储根目录为 `/srv/llm-ctl`。如需自定义，将绝对路径写入 `~/.config/llm-ctl/storage-root`，显式配置的路径优先。
 
-## 功能特性
+[Pi Agent 通过 Tailscale 接入 LiteLLM 的配置和排错指南](doc/pi-litellm.md)
+
+## 经典 Tkinter 版功能特性
 
 - **双引擎支持**：SGLang 与 vLLM 服务卡片统一管理，引擎徽章区分，Notebook 三页签（SGLang / vLLM / 统一网关）
 - **模型卡片**：启停 / 重启 / 删除 / 实时日志 / 查看完整 docker 命令 / 逐字段设置面板
@@ -44,7 +52,7 @@ LAN Agent / pi / 任何 OpenAI 客户端
 | `~/llm-ctl/build.sh` | 一键打包 AppImage 脚本 |
 | `~/llm-ctl/llm-ctl.spec` | PyInstaller 配置（build.sh 自动生成/使用） |
 | `~/llm-ctl/build/appimagetool-x86_64.AppImage` | 打包工具（不入 git；缺失时 build.sh 自动下载） |
-| `~/Applications/llm-ctl-x86_64.AppImage` | **成品**（约 13.6MB，自包含 Python+tkinter） |
+| `~/Applications/llm-ctl-x86_64.AppImage` | **成品**（约 33 MiB，Studio 窗口、静态资源和 Python 后端） |
 | `~/.local/share/applications/llm-ctl.desktop` | 应用菜单入口 |
 | `~/.local/share/icons/hicolor/scalable/apps/llm-ctl.svg` | 应用图标 |
 | `~/.config/llm-ctl/config.json` | **服务定义**（所有模型卡片参数） |
@@ -56,7 +64,7 @@ LAN Agent / pi / 任何 OpenAI 客户端
 
 | 项 | 要求 |
 |---|---|
-| 系统 | 任何主流 Linux x86_64（Ubuntu 22.04+ 最省心） |
+| 系统 | Linux x86_64，需 GTK 3、WebKitGTK 4.1、curl、setsid 及兼容 glibc |
 | GPU | NVIDIA 卡（显存按模型定；96GB 可同卡双开 30B 级） |
 | 驱动 | NVIDIA 驱动 + **nvidia-container-toolkit** 装好（`nvidia-smi` 和 `docker run --gpus all` 能通） |
 | Docker | 已安装；当前用户加入 docker 组：`sudo usermod -aG docker $USER`（**加组后必须注销重登**） |
@@ -92,17 +100,15 @@ APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/llm-ctl-x86_64.AppImage
 
 ### 方式 B：从源码构建
 
+构建需要 Node.js 22.12+、npm、Python 3.10+（含 venv 和 tkinter）、C 编译器和 WebKitGTK 4.1 开发文件。当前 Ubuntu 环境中也可由构建脚本使用 apt download 将头文件解包到 build/gtk-dev，无需系统级安装。
+
 ```bash
-sudo apt install python3-tk                    # tkinter(唯一系统依赖)
-pip install --user pyinstaller                 # 构建工具
-git clone <你的仓库地址> && cd ~/llm-ctl     # appimagetool 缺失时 build.sh 自动下载
-# (手动下载备用: https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage → 放入 build/)
-# ⚠️ 构建前必须杀掉运行中的实例,否则报 sfs_mksquashfs error:
-pkill -f 'llm-ctl-x86_64' || true
-./build.sh                                     # 产物: ~/Applications/llm-ctl-x86_64.AppImage
+cd ~/llm-ctl
+./build.sh                  # 生成 dist/llm-ctl-x86_64.AppImage
+./desktop/install.sh        # 备份旧包与菜单，安装到 ~/Applications
 ```
 
-`build.sh` 流程：PyInstaller `--onefile --windowed` → 组装 AppDir（二进制+图标+.desktop+AppRun）→ `appimagetool` 打包。
+备份在 `~/Applications/llm-ctl-backups/<时间戳>/`。若要回退，关闭窗口，将备份中的 AppImage 复制回 `~/Applications/`，将 llm-ctl.desktop 复制回 `~/.local/share/applications/`。另行打包经典版用 `./desktop/build-tk.sh`，产物名为 llm-ctl-tk-x86_64.AppImage。
 
 ### 整机迁移加分项（可选但省很多事）
 
@@ -227,6 +233,11 @@ model_list:
       model: openai/cascade-3
       api_base: http://127.0.0.1:30002/v1
       api_key: EMPTY
+litellm_settings:
+  request_timeout: 300
+router_settings:
+  timeout: 300
+  stream_timeout: 300
 general_settings:
   dangerously_permit_weak_or_unset_master_key: true
 ```
@@ -303,3 +314,53 @@ rm -rf ~/.config/llm-ctl                                # 配置与日志(可选
 ```
 
 ---
+
+
+## Web 控制台 v1.3
+
+以下为独立运行源码 Web 服务的步骤。使用已打包桌面版时无需另行启动。需要 Python 3.10+（含 venv 和 tkinter，后端导入原模块）、Node.js 22.12+ 和 npm。首次启动会安装依赖并构建 React 前端。
+
+```bash
+cd ~/llm-ctl
+./web/start.sh
+```
+
+打开 http://127.0.0.1:8765 ，按 Ctrl+C 结束 Web 进程，容器继续运行。可设置环境变量 `LLM_WEB_PORT` 更换端口。只绑定回环地址，无登录系统，可读取模型环境变量和控制 Docker。仅在可信单用户机器使用，勿通过代理开放到公网。
+
+- 首次启动从 `~/.config/llm-ctl/config.json` 和已有网关 YAML 复制到 `~/.config/llm-ctl/web/`。没有原配置时使用程序默认值。Web 副本独立保存，不会自动同步。可用 `LLM_WEB_HOME` 指定其他独立目录。聊天记录在该目录的 `chat.db`，以明文保存。
+- 推理服务支持添加、编辑、移除卡片、查看命令和最近 200 行日志。全部启动和全部停止包含网关。两版管理相同 Docker 容器，移除 Web 卡片会保留容器。启动和重启沿用已有容器参数，重建会删除同名容器及可写层，再按 Web 副本创建。先核对命令和挂载路径。
+- API 网关页面可重新生成 Web YAML。这会覆盖副本内的自定义项。原容器继续挂载旧文件，重建后挂载 Web 文件。默认 LiteLLM 配置允许无密钥访问，监听所有网卡。
+- 聊天输入框按 Enter 发送，Shift+Enter 换行，也保留 Ctrl+Enter 发送。
+- 聊天支持选择网关或直连端点，读取 /v1/models，也可填写别名。发送时带上当前会话的全部历史问答，系统提示和采样设置只在当前页面有效。模型须支持 OpenAI 兼容流式请求且无需鉴权。
+- GPU 页面每 4 秒采样，保留最近 60 次。容量规划使用 planner.py 档案，仅计算选中的模型。应用参数后重建生效，请核对 GPU 绑定、实际显存和启动日志。
+- 本机默认 Docker 套接字由 docker 组管理时，启动脚本会检查账号已有的组成员资格，必要时用 sg docker 启动 Web 进程。当前终端不允许切组时，可在项目根目录执行 `./web/start.sh --background` 通过 systemd 用户服务运行。关闭终端后服务继续运行，不设置开机自启。用 `systemctl --user status llm-ctl-web` 查看状态，`systemctl --user stop llm-ctl-web` 停止控制台。此方式不会改变其他终端的用户组，未加入 docker 组的账号不会自动获权。Web 页面不收集 sudo 密码。若 nvidia-smi 报驱动和库版本不一致，需先恢复主机 NVML 正常工作。
+
+开发时执行 `cd web && npm ci && npm run build`，后端从项目根目录启动。完成首次安装后可在项目根目录运行 `web/.venv/bin/python -m unittest web.test_server web.test_catalog web.test_scheduler`，测试使用临时配置和模拟 Docker。
+
+### 模型库和下载中心
+
+1. 在「发现模型」选择 Hugging Face 或 ModelScope，搜索关键词或输入完整的组织名/仓库名。点击模型旁的链接核对来源和许可。预览显示文件、总大小和磁盘可用空间，确认后加入串行下载队列。
+2. 在「下载中心」查看进度、暂停或继续。已下载分片和任务元数据保存在磁盘。重启后未完成任务转为暂停，手动继续。支持 HTTP Range 的服务器可从断点继续，否则重下当前文件。站点提供 SHA-256 时校验文件。
+3. 「本地模型」扫描原服务的 Hugging Face 快照缓存、用户默认 Hugging Face 缓存及 Web 下载目录。展示的大小为根目录 Safetensors 权重大小。选「配置加载」会预填挂载路径、端口和容器名。核对引擎、GPU、显存比例和参数后保存或启动。已有关联服务可以直接启动。需要通过网关访问新服务时，核对并更新网关配置。
+4. 新下载默认位于可写的 /srv/llm-ctl/llm-ctl-models，否则使用 Web 配置目录下的 models。可在启动前设置 LLM_MODEL_DIR 为专用空目录。请勿让多个 Web 进程共用下载目录。
+
+当前支持公开仓库根目录下的 Transformers 配置、Safetensors 权重和常见分词器及代码文件，不递归下载其他版本、GGUF 或子目录。模型可能需要单独的引擎参数或额外文件。生成的服务默认不启用远程代码。Hugging Face 下载固定到预览时的提交，ModelScope 使用 master，仓库更新可能导致校验失败。模型库不修改或清理旧缓存。
+
+### 推理性能与 API 用量
+
+Web 聊天自动记录性能。希望将其他本机客户端也计入统计时，可将 OpenAI 客户端的 base_url 设为 `http://127.0.0.1:8765/v1`（如修改控制台端口请同步更改）。此入口支持 GET /v1/models 和 POST /v1/chat/completions、/v1/completions、/v1/responses、/v1/embeddings，向配置的 LiteLLM 网关转发 Authorization 头。两种 Completions 流默认请求 include_usage，保留客户端显式选项。上游拒绝自动添加的选项时回退。仅统计实际返回的用量。
+
+性能页另列本机引擎 /metrics 启动以来的请求及 Token 累计，含直连和网关转发，不与控制台明细相加。vLLM 采用成功请求数。SGLang 新建和重建容器默认添加 --enable-metrics，已有容器需要重建才生效。引擎重启后计数重置。
+
+- 首字延迟从 Web 后端开始转发计时，截止首次收到正文、思考或工具调用增量。生成速度按输出 Token 数扣除首段计数后除以首末内容增量时间差计算。首段无用量时按 1 Token 估算。分块、缓冲和网络会影响速度。这是转发端观测值。非流式响应只记录总耗时和返回的用量。
+- 不用字符数或 SSE 包数代替 Token 数。引擎持续提供用量时可实时更新速度，只有最终用量时在结束后计算。无用量、单段输出等无法计算的值显示为 —。
+- 统计按开始时间筛选。平均速度和 P95 只取成功且有对应数据的请求。总用量包括失败或取消前已回报的部分。最近 100 条明细与进行中请求分开展示。requests.sqlite 存在 Web 配置目录，写入时清理超过 30 天的记录。性能库不保存消息正文或密钥，原聊天历史仍单独保存在 chat.db。
+- 容量规划默认使用均衡策略，在满足预留、并发和受保护模型原生上下文的条件下，搜索其余模型共同可用的最大上下文上限。也可切回原来的顺序优先策略。估算沿用 planner.py 的共享 KV 缓存口径，无法保证每个并发请求都能同时达到上下文上限。应用仅更新 Web 配置，重建容器后生效。
+
+### 自动调度与模型对比（v1.3）
+
+- 所有自动策略默认关闭。在「自动调度」逐个开启，保存在 Web 配置目录的 scheduler.json。修改服务配置后策略按原配置指纹失效，需要重新保存。Web 进程重启保留策略，但不接管已运行的容器。
+- Web 聊天、模型对比或本机 /v1/chat/completions 请求可触发加载。网关模式需要网关已启动、路由正确，且请求模型名称与唯一服务别名相同。调度器按服务配置启动新容器或恢复已停止的容器，不自动重建。通过 /v1/models 核对模型就绪后转发。冷启动和调度等待计入首字延迟。加载串行执行，就绪超时从启动命令返回后计算，超时不会强制删除容器。
+- 空闲卸载以最后一个经 Web 转发的请求结束为起点，每 15 秒检查。0 分钟关闭定时卸载。同卡显存不足时允许卸载是一项独立开关。两项都只停止本次进程自动启动且容器 ID、启动时间仍匹配的服务，保留容器和权重。外部直连请求无法计入，请避免在共享直连服务上启用卸载。
+- 显存检查只支持单卡，GPU 编号为空时按 0 号卡估算，不会改变 Docker 的 GPU 绑定。按总显存乘以配置比例再加预留量做准入判断。若读数不足，按最久未使用顺序停止同卡允许让出显存且空闲满 30 秒的托管模型，逐个复查。仍不足时拒绝加载，不自动恢复已停止的模型。无读数时拒绝启用检查的冷启动。实际占用与估计值可能不同。
+- 「模型对比」直接向 2–4 个服务发送同一问题，可选择顺序或并行。答案仅保留在本次页面会话，不写入聊天历史。请求指标写入原有性能库。历史表按模型别名和服务分组，展示成功数、首字 P95、平均速度和测速样本数。历史样本的提示词和并发量不同，不能当作统一基准测试。

@@ -20,5 +20,22 @@ backup-*/
 *.swp
 *~
 
+web/node_modules/
+web/.venv/
+
+# 本地部署资料、凭证和运行数据
+/.private/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+litellm_config.yaml
+/benchmarks/**/*.json
+
 # Local benchmark results
 /benchmarks/**/report.md
