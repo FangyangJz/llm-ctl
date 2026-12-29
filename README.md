@@ -243,6 +243,24 @@ general_settings:
   } } }
 ```
 
+## 智能容量规划器（planner.py）
+
+部署前先算账：给定 GPU 显存、模型、目标并发、想留的余量，自动算出每个模型的可行上下文/并发/fraction/显存预测与启动参数；不可行时给出权衡前沿曲线（上下文兑换率）。
+
+```bash
+cd ~/llm-ctl
+python3 planner.py                     # 默认: PRO 6000 + qwen4 + cascade3, 余量 6GiB
+python3 planner.py --headroom 8        # 多留余量(给其他任务用)
+python3 planner.py --frontier          # 只看两模型上下文权衡曲线
+python3 planner.py --qwen4-conc 20     # 指定并发(mamba 状态随并发增长)
+python3 planner.py --dump-profiles     # 导出模型档案到 ~/.config/llm-ctl/profiles.json, 改完重跑即生效
+```
+
+- 档案数据：qwen4 = SGLang 日志实测（verified）；cascade = 估算（⚠️ 启动后用 `docker logs vllm-cascade | grep -i "KV cache size"` 校正 `kv_bytes_per_token`，误差 ±10-15%）
+- 方案输出 `mem_fraction` + flags（SGLang：`--context-length/--max-running-requests/--max-mamba-cache-size`；vLLM：`--max-model-len/--max-num-seqs`）→ 抄进 config.json 对应卡片即可
+- 启动后务必核对日志实际值（`max_total_num_tokens` / `GPU KV cache size`），偏差 >10% 校正档案再规划
+- 原理与实测账本见 `doc/CAPACITY.md`
+
 ## 踩坑备忘（都是血泪，务必读）
 
 | 症状 | 原因 | 解法 |
