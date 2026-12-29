@@ -1,4 +1,4 @@
-# SGLang-ctl —— 双引擎 LLM 服务桌面控制台
+# llm-ctl —— 双引擎 LLM 服务桌面控制台
 
 纯 Python 标准库（tkinter）写的图形化管理工具：在一台工作站上管理 **SGLang / vLLM 双引擎**的多个 LLM 容器服务，外加 **LiteLLM 统一网关**，一键启停、显存监控、日志查看、聊天测试、网关配置生成。
 
@@ -15,7 +15,7 @@
 - **LiteLLM 网关**：一键生成 `litellm_config.yaml` 并起网关容器，OpenAI 兼容统一入口
 - **聊天测试**：内置聊天窗口（Ctrl+Enter 发送），推理模型的 `reasoning_content` 灰色分隔显示
 - **Docker 权限引导**：无 docker 组权限时显示黄色警告条 + 「授权 Docker…」按钮（`sg docker` + sudo 密码兜底）
-- **操作日志**：`~/.config/sglang-ctl/app.log`，每次点击/命令/报错全记录（排查"点了没反应"的关键）
+- **操作日志**：`~/.config/llm-ctl/app.log`，每次点击/命令/报错全记录（排查"点了没反应"的关键）
 
 ## 架构总览
 
@@ -40,15 +40,15 @@ LAN Agent / pi / 任何 OpenAI 客户端
 
 | 路径 | 说明 |
 |---|---|
-| `~/sglang-ctl/sglang_ctl.py` | 主程序源码（约 43KB，纯标准库，无第三方运行时依赖） |
-| `~/sglang-ctl/build.sh` | 一键打包 AppImage 脚本 |
-| `~/sglang-ctl/sglang-ctl.spec` | PyInstaller 配置（build.sh 自动生成/使用） |
-| `~/sglang-ctl/build/appimagetool-x86_64.AppImage` | 打包工具（不入 git；缺失时 build.sh 自动下载） |
-| `~/Applications/SGLang-ctl-x86_64.AppImage` | **成品**（约 13.6MB，自包含 Python+tkinter） |
-| `~/.local/share/applications/sglang-ctl.desktop` | 应用菜单入口 |
-| `~/.local/share/icons/hicolor/scalable/apps/sglang-ctl.svg` | 应用图标 |
-| `~/.config/sglang-ctl/config.json` | **服务定义**（所有模型卡片参数） |
-| `~/.config/sglang-ctl/app.log` | 操作日志 |
+| `~/llm-ctl/llm_ctl.py` | 主程序源码（约 43KB，纯标准库，无第三方运行时依赖） |
+| `~/llm-ctl/build.sh` | 一键打包 AppImage 脚本 |
+| `~/llm-ctl/llm-ctl.spec` | PyInstaller 配置（build.sh 自动生成/使用） |
+| `~/llm-ctl/build/appimagetool-x86_64.AppImage` | 打包工具（不入 git；缺失时 build.sh 自动下载） |
+| `~/Applications/llm-ctl-x86_64.AppImage` | **成品**（约 13.6MB，自包含 Python+tkinter） |
+| `~/.local/share/applications/llm-ctl.desktop` | 应用菜单入口 |
+| `~/.local/share/icons/hicolor/scalable/apps/llm-ctl.svg` | 应用图标 |
+| `~/.config/llm-ctl/config.json` | **服务定义**（所有模型卡片参数） |
+| `~/.config/llm-ctl/app.log` | 操作日志 |
 
 ## 部署到新电脑
 
@@ -66,19 +66,19 @@ LAN Agent / pi / 任何 OpenAI 客户端
 
 ```bash
 # 1. 拷 AppImage（放哪都行，记住路径）
-scp 旧机:~/Applications/SGLang-ctl-x86_64.AppImage ~/Applications/
-chmod +x ~/Applications/SGLang-ctl-x86_64.AppImage
+scp 旧机:~/Applications/llm-ctl-x86_64.AppImage ~/Applications/
+chmod +x ~/Applications/llm-ctl-x86_64.AppImage
 
 # 2. 拷图标和桌面入口
-scp 旧机:~/.local/share/icons/hicolor/scalable/apps/sglang-ctl.svg \
+scp 旧机:~/.local/share/icons/hicolor/scalable/apps/llm-ctl.svg \
     ~/.local/share/icons/hicolor/scalable/apps/
-scp 旧机:~/.local/share/applications/sglang-ctl.desktop \
+scp 旧机:~/.local/share/applications/llm-ctl.desktop \
     ~/.local/share/applications/
 #    ⚠️ 编辑 .desktop 里两处绝对路径: Exec= 的 AppImage 路径、以及如有 Icon 绝对路径
 update-desktop-database ~/.local/share/applications 2>/dev/null
 
 # 3. 拷配置(可选,含全部服务定义;权重目录路径不一致时需改 cache_dir 字段)
-scp 旧机:~/.config/sglang-ctl/config.json ~/.config/sglang-ctl/
+scp 旧机:~/.config/llm-ctl/config.json ~/.config/llm-ctl/
 ```
 
 **libfuse 注意**：Ubuntu 24.04+/26.04 只有 libfuse3，双击 AppImage 会报
@@ -87,7 +87,7 @@ scp 旧机:~/.config/sglang-ctl/config.json ~/.config/sglang-ctl/
 ```bash
 sudo apt install libfuse2t64          # 解法1: 装 fuse2,之后可正常双击
 # 或解法2: 环境变量方式运行(桌面入口已内置此变量,终端手动跑时):
-APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/SGLang-ctl-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/llm-ctl-x86_64.AppImage
 ```
 
 ### 方式 B：从源码构建
@@ -95,11 +95,11 @@ APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/SGLang-ctl-x86_64.AppImage
 ```bash
 sudo apt install python3-tk                    # tkinter(唯一系统依赖)
 pip install --user pyinstaller                 # 构建工具
-git clone <你的仓库地址> && cd ~/sglang-ctl     # appimagetool 缺失时 build.sh 自动下载
+git clone <你的仓库地址> && cd ~/llm-ctl     # appimagetool 缺失时 build.sh 自动下载
 # (手动下载备用: https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage → 放入 build/)
 # ⚠️ 构建前必须杀掉运行中的实例,否则报 sfs_mksquashfs error:
-pkill -f 'SGLang-ctl-x86_64' || true
-./build.sh                                     # 产物: ~/Applications/SGLang-ctl-x86_64.AppImage
+pkill -f 'llm-ctl-x86_64' || true
+./build.sh                                     # 产物: ~/Applications/llm-ctl-x86_64.AppImage
 ```
 
 `build.sh` 流程：PyInstaller `--onefile --windowed` → 组装 AppDir（二进制+图标+.desktop+AppRun）→ `appimagetool` 打包。
@@ -117,7 +117,7 @@ docker save lmsysorg/sglang:latest | gzip > sglang.img.gz   # 新机器: docker 
 ## 首次使用
 
 1. **Docker 权限**：已入 docker 组则无感；否则 app 顶部出现黄色警告条，点「授权 Docker…」输入 sudo 密码（内部走 `sg docker -c "docker ..." </dev/null`，非交互可用）。
-2. **添加模型卡片**：点「+ 添加新模型卡片」，填 HF 模型 ID / 端口 / 显存参数 / 选引擎。或直接编辑 `~/.config/sglang-ctl/config.json`（字段表见下）。
+2. **添加模型卡片**：点「+ 添加新模型卡片」，填 HF 模型 ID / 端口 / 显存参数 / 选引擎。或直接编辑 `~/.config/llm-ctl/config.json`（字段表见下）。
 3. **国内网络加速**（重要）：
    - Docker Hub 直连可能 0 MB/s：先拉镜像站再改回标准名：
      ```bash
@@ -248,7 +248,7 @@ general_settings:
 | 症状 | 原因 | 解法 |
 |---|---|---|
 | 双击 AppImage 报 `libfuse.so.2` | 新系统只有 libfuse3 | `sudo apt install libfuse2t64` 或 `APPIMAGE_EXTRACT_AND_RUN=1` 运行 |
-| 重新打包报 `sfs_mksquashfs error` | 旧实例还在运行占用文件 | 先 `pkill -f 'SGLang-ctl-x86_64'` |
+| 重新打包报 `sfs_mksquashfs error` | 旧实例还在运行占用文件 | 先 `pkill -f 'llm-ctl-x86_64'` |
 | vLLM 容器起来变成 `vllm serve vllm serve` | 镜像自带 ENTRYPOINT，配置里又填了 | vLLM 卡片 `entrypoint` 字段**留空** |
 | vLLM 收到 `{enable_thinking:true,...}` 非法 JSON | `extra_args` 里裸写 JSON，被 shlex 剥掉双引号 | JSON 参数必须**单引号包裹**：`'{"k":true}'` |
 | 容器内下载大权重卡死 0% | HF Xet 协议无代理环境问题 | `env` 加 `HF_HUB_DISABLE_XET=1` |
@@ -259,12 +259,12 @@ general_settings:
 | SGLang 跑 Nemotron-H×NVFP4 连环崩 | SGLang 1.0 对该组合多个 bug | 转 vLLM（见上方专项说明） |
 | 终端里 `sudo` 卡住等密码 | 脚本/工具非交互环境 | `sg docker -c "docker ..." </dev/null`（docker 组）或提前配 NOPASSWD |
 | `usermod -aG docker` 后仍无权限 | 组变更需重新登录生效 | 注销重登（或重启） |
-| 点「启动」没反应 | 看 `~/.config/sglang-ctl/app.log` | 日志里有完整命令与报错（历史 bug 已修：stdin/input 冲突、pkill 自杀） |
+| 点「启动」没反应 | 看 `~/.config/llm-ctl/app.log` | 日志里有完整命令与报错（历史 bug 已修：stdin/input 冲突、pkill 自杀） |
 
 ## 故障排查
 
 ```bash
-tail -f ~/.config/sglang-ctl/app.log        # app 的每个操作与报错
+tail -f ~/.config/llm-ctl/app.log        # app 的每个操作与报错
 docker logs -f vllm-cascade                 # 引擎容器日志(起不来先看这个)
 docker logs -f llm-gateway                  # 网关日志
 curl http://127.0.0.1:30002/v1/models       # 引擎直连健康检查
@@ -277,10 +277,10 @@ nvidia-smi                                  # 显存分配是否符合预期
 ## 卸载
 
 ```bash
-rm ~/Applications/SGLang-ctl-x86_64.AppImage
-rm ~/.local/share/applications/sglang-ctl.desktop ~/.local/share/icons/hicolor/scalable/apps/sglang-ctl.svg
+rm ~/Applications/llm-ctl-x86_64.AppImage
+rm ~/.local/share/applications/llm-ctl.desktop ~/.local/share/icons/hicolor/scalable/apps/llm-ctl.svg
 docker rm -f sglang-qwen4 vllm-cascade llm-gateway        # 容器
-rm -rf ~/.config/sglang-ctl                                # 配置与日志(可选)
+rm -rf ~/.config/llm-ctl                                # 配置与日志(可选)
 # 权重与镜像(可选,体积大): rm -rf /srv/llm-ctl/SGLang /srv/llm-ctl/vLLM; docker rmi lmsysorg/sglang:latest vllm/vllm-openai:latest
 ```
 

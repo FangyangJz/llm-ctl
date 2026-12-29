@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SGLang 控制台 —— 双模型部署图形化管理面板
+LLM 服务控制台 —— 多引擎 LLM 部署图形化管理面板
 纯 Python 标准库 (tkinter)，零依赖。
 功能：GPU 监控 / 服务启停 / 参数设置 / 命令预览 / 日志跟随 / 网关配置生成 / 聊天测试
 """
@@ -18,7 +18,7 @@ import tkinter as tk
 import urllib.request
 from tkinter import messagebox, ttk
 
-CONFIG_DIR = os.path.expanduser("~/.config/sglang-ctl")
+CONFIG_DIR = os.path.expanduser("~/.config/llm-ctl")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 LOG_PATH = os.path.join(CONFIG_DIR, "app.log")
 
@@ -246,8 +246,8 @@ class App(tk.Tk):
     POLL_MS = 4000
 
     def __init__(self):
-        super().__init__(className="sglang-ctl")
-        self.title("SGLang 控制台 — 双模型部署管理")
+        super().__init__(className="llm-ctl")
+        self.title("LLM 服务控制台 — 多引擎部署管理")
         self.geometry("980x640")
         self.cfg = load_config()
         self.docker = Docker()

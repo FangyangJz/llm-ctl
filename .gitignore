@@ -5,7 +5,7 @@ __pycache__/
 # PyInstaller / AppImage 构建产物(build.sh 每次重新生成)
 build/
 dist/
-sglang-ctl.spec
+*.spec
 
 # 日志
 *.log

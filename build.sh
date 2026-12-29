@@ -1,6 +1,6 @@
 #!/bin/bash
-# 一键重建 AppImage：修改 sglang_ctl.py 后跑这个脚本即可
-# 产物: ~/Applications/SGLang-ctl-x86_64.AppImage
+# 一键重建 AppImage：修改 llm_ctl.py 后跑这个脚本即可
+# 产物: ~/Applications/llm-ctl-x86_64.AppImage
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -15,25 +15,25 @@ if [ ! -x "$TOOL" ]; then
 fi
 
 echo "[1/3] PyInstaller 打包单文件二进制…"
-python3 -m PyInstaller --onefile --windowed --name sglang-ctl --clean --noconfirm sglang_ctl.py
+python3 -m PyInstaller --onefile --windowed --name llm-ctl --clean --noconfirm llm_ctl.py
 
 echo "[2/3] 组装 AppDir…"
 rm -rf build/AppDir
 mkdir -p build/AppDir/usr/bin
-cp dist/sglang-ctl build/AppDir/usr/bin/
-cp "$HOME/.local/share/icons/hicolor/scalable/apps/sglang-ctl.svg" build/AppDir/
-cp "$HOME/.local/share/applications/sglang-ctl.desktop" build/AppDir/sglang-ctl.desktop
-sed -i 's|^Exec=.*|Exec=sglang-ctl|' build/AppDir/sglang-ctl.desktop
+cp dist/llm-ctl build/AppDir/usr/bin/
+cp "$HOME/.local/share/icons/hicolor/scalable/apps/llm-ctl.svg" build/AppDir/
+cp "$HOME/.local/share/applications/llm-ctl.desktop" build/AppDir/llm-ctl.desktop
+sed -i 's|^Exec=.*|Exec=llm-ctl|' build/AppDir/llm-ctl.desktop
 cat > build/AppDir/AppRun << 'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/sglang-ctl" "$@"
+exec "$HERE/usr/bin/llm-ctl" "$@"
 EOF
 chmod +x build/AppDir/AppRun
 
 echo "[3/3] 生成 AppImage…"
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./build/appimagetool-x86_64.AppImage \
-  build/AppDir "$HOME/Applications/SGLang-ctl-x86_64.AppImage.new"
-mv -f "$HOME/Applications/SGLang-ctl-x86_64.AppImage.new" "$HOME/Applications/SGLang-ctl-x86_64.AppImage"
+  build/AppDir "$HOME/Applications/llm-ctl-x86_64.AppImage.new"
+mv -f "$HOME/Applications/llm-ctl-x86_64.AppImage.new" "$HOME/Applications/llm-ctl-x86_64.AppImage"
 
-echo "完成: ~/Applications/SGLang-ctl-x86_64.AppImage"
+echo "完成: ~/Applications/llm-ctl-x86_64.AppImage"
