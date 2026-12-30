@@ -78,8 +78,9 @@ npm_config_registry=https://registry.npmjs.org pi install npm:pi-provider-litell
     "litellm": {
       "modelOverrides": {
         "qwen4-35b-a3b": {
-          "contextWindow": 464320,
-          "maxTokens": 16384
+          "contextWindow": 1048576,
+          "maxTokens": 1048576,
+          "reasoning": true
         }
       }
     }
@@ -87,7 +88,7 @@ npm_config_registry=https://registry.npmjs.org pi install npm:pi-provider-litell
 }
 ```
 
-这里的 464,320 和 16,384 分别是示例上下文与单次输出上限。按引擎实际启动参数和可用缓存调整，输入、历史、模板及输出合计不能超过上下文上限。
+Qwen4 默认窗口为 1,048,576 tokens。两个字段共享同一额度，输入、历史、模板、推理和正文合计不能超过窗口。直接调用 API 时，显式传入的 `max_tokens` 不能超过扣除输入后的剩余额度，否则 SGLang 会返回 HTTP 400。若引擎使用更小的窗口，请同步调低这两个字段。
 
 ### 4. 刷新并验证默认路由
 

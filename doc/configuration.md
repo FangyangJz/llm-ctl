@@ -48,7 +48,7 @@ Studio 默认读取 `~/.config/llm-ctl/web/config.json`，经典版读取 `~/.co
   "tp": "1",
   "mem_fraction": "0.9",
   "kv_cache_dtype": "fp8_e4m3",
-  "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096 --context-length 464320 --cuda-graph-max-bs-decode 32"
+  "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096 --context-length 1048576 --cuda-graph-max-bs-decode 32"
 }
 ```
 
@@ -69,7 +69,7 @@ Studio 默认读取 `~/.config/llm-ctl/web/config.json`，经典版读取 `~/.co
       "port": 30001, "model_path": "nvidia/Qwen4-35B-A3B-NVFP4",
       "served_model_name": "qwen4-35b-a3b", "mem_fraction": "0.56", "tp": "1",
       "kv_cache_dtype": "fp8_e4m3", "gpus": "0",
-      "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096"
+      "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096 --context-length 1048576"
     },
     {
       "id": "coder", "kind": "vllm", "name": "Cascade-3 代码/数学模型",
@@ -100,11 +100,17 @@ Studio 默认读取 `~/.config/llm-ctl/web/config.json`，经典版读取 `~/.co
 
 「API 网关」中的「生成 YAML」会覆盖 Web 副本，包括手工增加的路由和认证设置。先备份，再核对每个 `model_name`、`api_base` 和引擎端口。若已有容器挂载的路径不同，需要重建才能切换挂载。
 
+生成 YAML 时，Qwen4 的输入和输出上限取自 SGLang 的 `--context-length`，推理声明取自 `--reasoning-parser qwen4`。调整启动参数后需重新生成并加载 YAML，再同步 Pi。输入与输出共享同一个窗口。
+
 下面是控制台生成的无密钥示例。网关默认使用主机网络，在所有网卡上监听。仅在受控网络使用，部署到共享环境前请设置认证和访问限制。
 
 ```yaml
 model_list:
   - model_name: qwen4-35b-a3b
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 1048576
+      supports_reasoning: true
     litellm_params:
       model: openai/qwen4-35b-a3b
       api_base: http://127.0.0.1:30001/v1

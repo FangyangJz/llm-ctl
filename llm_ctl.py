@@ -48,7 +48,7 @@ DEFAULT_CONFIG = {
             "tp": "1",
             "kv_cache_dtype": "fp8_e4m3",
             "gpus": "",
-            "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4",
+            "extra_args": "--trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --chunked-prefill-size 4096 --context-length 1048576",
         },
         {
             "id": "coder",
@@ -234,8 +234,24 @@ def gen_gateway_yaml(cfg):
             continue
         if not svc.get("served_model_name"):
             continue
+        lines.append("  - model_name: %s" % svc["served_model_name"])
+        if svc["kind"] == "sglang" and svc.get("model_path") == "nvidia/Qwen4-35B-A3B-NVFP4":
+            args = shlex.split(svc.get("extra_args") or "")
+            flags = {}
+            for i, arg in enumerate(args):
+                key, sep, value = arg.partition("=")
+                if key in ("--context-length", "--reasoning-parser"):
+                    flags[key] = value if sep else (args[i + 1] if i + 1 < len(args) else "")
+            info = []
+            ctx = flags.get("--context-length", "")
+            if ctx.isdecimal() and int(ctx) > 0:
+                info.extend([f"      max_input_tokens: {int(ctx)}",
+                             f"      max_output_tokens: {int(ctx)}"])
+            if flags.get("--reasoning-parser") == "qwen4":
+                info.append("      supports_reasoning: true")
+            if info:
+                lines.extend(["    model_info:", *info])
         lines += [
-            "  - model_name: %s" % svc["served_model_name"],
             "    litellm_params:",
             "      model: openai/%s" % svc["served_model_name"],
             "      api_base: http://127.0.0.1:%d/v1" % svc["port"],
@@ -259,6 +275,9 @@ def merge_extra_args(old, flags_str):
     kept, i = [], 0
     while i < len(toks):
         t = toks[i]
+        if t.partition("=")[0] in MANAGED_CTX_FLAGS and "=" in t:
+            i += 1
+            continue
         if t in MANAGED_CTX_FLAGS:
             i += 1
             if i < len(toks) and not toks[i].startswith("--"):
